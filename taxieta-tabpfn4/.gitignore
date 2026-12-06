@@ -10,3 +10,11 @@ data/processed/
 output/
 !data/.gitkeep
 !output/.gitkeep
+
+# Local backups and previous versions
+output_final_10M/
+output_pilot/
+taxieta_light_theme/
+taxieta_redesign/
+taxieta_upgrade/
+*.zip

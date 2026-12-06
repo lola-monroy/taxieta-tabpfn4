@@ -1,91 +1,117 @@
-# 🚕 TaxiETA × TabPFN-4 — Does 10M rows help the long tail?
+# TaxiETA — When are 10 million rows worth it?
 
-**Prior Labs Advent Challenge:** Track 3 (get the most out of it), with a Track 2 bonus (DuckDB → TabPFN-4 → dashboard).
+**Prior Labs Advent Challenge · Track 3: Get the most out of it**
 
-**Question:** If a taxi ETA model sees 100,000, 1,000,000 or *up to 10,000,000* actual historical trips, do its predictions get meaningfully better? In particular, do rare origin/destination combinations and unusual hours benefit?
+TabPFN-4 can fit 10 million rows in one context. But does every prediction need that much history?
 
-**Dataset:** Public [NYC TLC Yellow Taxi Trip Records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), January–April 2025. The script downloads the four monthly Parquet files directly from TLC's official distribution endpoint. No Kaggle account or private credentials required for data.
+TaxiETA uses real NYC taxi trips to measure the accuracy–runtime trade-off from 100K to 10M rows, with a focus on rare journeys. The interactive **Context Budget Advisor** turns the measured results into a practical recommendation: choose the fastest tested configuration that meets your accuracy and runtime constraints.
 
-**What you get:** Reproducible DuckDB preprocessing, a temporal holdout, nested train budgets, a LightGBM baseline, an opt-in hosted **TabPFN-4** run, route-frequency segment evaluation, and an interactive Streamlit dashboard.
+## What we found
 
-## How to run (from a fresh machine)
+| 75% | 16.9% | 10 million |
+| :--- | :--- | :--- |
+| Of the observed MAE improvement captured at 1M rows, with only 2.9% of the 10M runtime | Observed rare-route MAE reduction from 100K to 10M, versus 2.4% on common routes | Real historical trips supplied to TabPFN-4 in the largest run |
 
-Python 3.10+; 16–32 GB RAM recommended for full 10M-row runs. Network and enough disk space for the raw Parquet files required.
+**More context helps, but its value varies by journey type.** The 1M configuration is a promising trade-off for this workload; the full context gives the lowest observed average error. The rare-route finding is exploratory (49 test trips; its confidence interval includes zero).
+
+## Results
+
+All eight configurations were evaluated on the same 1,000 April journeys. MAE is in minutes; lower is better. Times are end-to-end fit + predict for the full holdout.
+
+| Historical rows | LightGBM MAE | TabPFN-4 MAE | LightGBM time | TabPFN-4 time |
+| ---: | ---: | ---: | ---: | ---: |
+| 100K | 3.908 | **3.557** | 2.56 s | 10.86 s |
+| 1M | 3.747 | **3.436** | 8.80 s | 47.42 s |
+| 5M | 3.682 | **3.403** | 45.39 s | 373.43 s |
+| 10M | 3.644 | **3.395** | 65.01 s | 1,640.52 s |
+
+TabPFN-4 has lower observed MAE at every matched row budget. Even its 100K run has lower observed MAE than LightGBM at 10M, although that cross-budget difference is not statistically conclusive. The 1M TabPFN-4 run also has the lowest observed 90th-percentile absolute error (7.057 min) among its four budgets.
+
+### Are the gains reliable?
+
+Paired trip bootstrap, 10,000 resamples; pointwise 95% confidence intervals for MAE reduction:
+
+| TabPFN-4 expansion | Reduction (min) | 95% CI |
+| --- | ---: | --- |
+| 100K → 1M | 0.121 | [0.039, 0.204] |
+| 100K → 10M | 0.162 | [0.077, 0.247] |
+| 1M → 10M | 0.041 | [−0.011, 0.094] |
+| 5M → 10M | 0.007 | [−0.022, 0.037] |
+
+The observed overall improvement beyond 1M is not statistically conclusive. The intervals reflect holdout sampling uncertainty conditional on these runs, not variability across repeated runs. See [RESULTS.md](RESULTS.md) for detailed findings.
+
+## Explore the dashboard — no API calls
+
+From the directory containing `app.py`, using Python 3.10+:
 
 ```bash
 python -m venv .venv
-# macOS/Linux: source .venv/bin/activate
 # Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-
-# 1. Download NYC monthly 2025 Parquet files (Jan, Feb, Mar, Apr)
-python -m src.data fetch
-
-# 2. Create training window + fixed future holdout with DuckDB
-python -m src.data prepare --max-train 10000000 --test-n 5000
-
-# 3. Get an honest, local baseline first (NO API costs)
-python -m src.benchmark --models lightgbm --sizes 100000 1000000 full
-
-# 4. Optional: Use TabPFN-4 cloud API; REQUIRES your token and sufficient quota.
-# Linux/macOS: export TABPFN_TOKEN="your-key"
-# Windows PowerShell: $env:TABPFN_TOKEN="your-key"
-# See: https://platform.priorlabs.ai/account/api-keys
-python -m src.benchmark --models tabpfn4 --sizes 100000 --confirm-api-cost
-# Then move to 1M and full if your account permits and you accept token costs:
-python -m src.benchmark --models tabpfn4 --sizes 1000000 full --confirm-api-cost
-
-# 5. Show measured results only
 streamlit run app.py
 ```
 
-**Important:** Step 4 sends records to Prior Labs' hosted API; do not use confidential or personal data. This public dataset has no names. TabPFN-4 is available in `tabpfn-client >= 0.11` and is not the local open-weight default. Hosted predictions consume tokens, and large full-context requests may exceed account quota. Do not confuse these with local `tabpfn`/3.5. If you have no API access, you can still validate the pipeline and baseline, but **do not claim a TabPFN-4 result**.
+The app reads the saved CSVs in `output/`. These must be present in your checkout; no raw NYC dataset or API token is needed for exploration. The three views are:
 
-## Methodology and scope
+- **Findings:** scaling curves, runtime trade-off and route-frequency effects.
+- **Budget advisor:** filter measured configurations by model, journey type, runtime and target MAE. For instance, a 60-second limit and 3.5-minute overall MAE target selects TabPFN-4 at 1M rows.
+- **Evidence:** paired confidence intervals, full metrics and individual predictions.
 
-- **Train:** Jan 1–Mar 31 2025, keeping at most the **most recent 10M clean trips** in that window. If Jan–Mar has fewer, all valid trips are used. You can inspect exactly how many made it into context in `data/processed/metadata.json`. Any excess is explicitly reported.
-- **Test:** A fixed, deterministic 5,000-ride sample from **April 2025**. All models and budgets predict the same rides. April is never in the training context. The small held-out set is a cost control; it is not a training-sample workaround.
-- **Features available at pickup:** pickup zone, destination zone, hour, 10-minute time bin, day of week, weekend indicator. Assumes the passenger has given a destination.
-- **Target:** trip duration in minutes; 2–120 minutes kept to remove recording anomalies.
-- **Leakage protection:** never use the recorded drop-off time, recorded distance, final fare, tip, tolls, payment type or charges as input. All route rarity metrics are based exclusively on past training rows.
-- **Nested samples:** one seed-42 random permutation of the exact same training pool; each smaller sample is contained in the next. The full run uses **every row** in that up-to-10M pool.
-- **Metrics:** mean absolute error (MAE), median error, 90th percentile error and share within ±5 minutes. Evaluate rare and unseen routes, overnight and rush hour separately. Report end-to-end fit+predict wall time for the chosen runtime/environment.
-- **Baselines:** LightGBM at each size, in addition to TabPFN-4 at each size. A larger context does not automatically imply a better result; evidence decides.
+The advisor is retrospective; it does not train a model, predict a new journey or guarantee future performance.
 
-## Files
+## Reproduce the experiment
 
-```text
-src/data.py         Download + DuckDB cleaning + chronological split
-src/benchmark.py    Train-size scaling; LightGBM / hosted TabPFN-4; segment metrics
-app.py              Streamlit dashboard based strictly on measured output
-PITCH.md            90-second submission story + caveats
-output/             Actual benchmark metrics and per-trip predictions (generated)
-tests/test_smoke.py Offline metrics and LightGBM tests
-```
+Data: [NYC TLC Yellow Taxi Trip Records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page), January–April 2025. DuckDB processes the monthly Parquet files directly.
 
-## Outputs and interpretation
+- Training: 10,888,552 eligible Jan–Mar trips; the most recent 10,000,000 form the context pool. The other 888,552 are outside that rolling window.
+- Test: a deterministic 1,000-trip sample from 3,835,399 eligible April trips, held fixed across all eight runs.
+- Budgets: nested seed-42 subsets of 100K, 1M, 5M and 10M rows. The maximum uses every row in the selected pool.
+- Inputs: pickup zone, destination zone (assumed known), hour, ten-minute bin, weekday and weekend. Target: metered duration in minutes, restricted to 2–120. No recorded drop-off time, final fare, recorded distance, tolls or payment details as predictors.
+- Route frequency: calculated on the full historical pool only; rare <100, medium 100–999, common ≥1,000, unseen zero.
+- Baseline: local LightGBM; TabPFN-4 via the hosted client (`create_default_for_version("v4")`).
 
-- `output/metrics.csv`: one result for each `{model, training_rows}` pair.
-- `output/segments.csv`: breakdowns for **rare route (<100 trips)**, unseen routes, overnight, rush-hour, weekends and common routes. Route support categories are fixed from the *full, historical training pool*.
-- `output/predictions_<model>_<n>.csv`: actual vs predicted April duration, error, route-support bucket.
-- `data/processed/metadata.json`: actual train/test counts, dates, context cutoff and excluded rows.
-
-**How to make a useful claim:** Say *“TabPFN-4 improved [actual metric] on rare routes going from 100k to N rows, at a cost of [actual runtime/tokens]”*. If there is no improvement, say that. **Don't say you processed 10M unless `metadata.json` confirms the count.**
-
-## Quick smoke test (no network, no account)
+To reproduce, use a separate checkout or back up `output/` first, as the benchmark overwrites matching runs. Sufficient RAM, disk space and network access are required for full-scale experiments.
 
 ```bash
 python -m unittest discover -s tests -v
+python -m src.data fetch
+python -m src.data prepare --max-train 10000000 --test-n 1000
+python -m src.benchmark --models lightgbm --sizes 100000 1000000 5000000 10000000
 ```
 
-This test uses generated rows solely to validate the code path. It is **not** presented as TabPFN-4 evidence.
+For TabPFN-4, set `TABPFN_TOKEN` as a local environment variable using your [Prior Labs account](https://platform.priorlabs.ai/). Hosted inference sends the selected data to the API and consumes quota; never commit credentials. Run progressively after checking your quota:
 
-## Documentation
+```bash
+python -m src.benchmark --models tabpfn4 --sizes 100000 --confirm-api-cost
+python -m src.benchmark --models tabpfn4 --sizes 1000000 --confirm-api-cost
+python -m src.benchmark --models tabpfn4 --sizes 5000000 --confirm-api-cost
+python -m src.benchmark --models tabpfn4 --sizes 10000000 --confirm-api-cost
+python -m src.analyze
+```
 
-- [Prior Labs docs](https://docs.priorlabs.ai/overview)
-- [Selecting TabPFN model version](https://docs.priorlabs.ai/models/selecting-model-version)
-- [Official TabPFN client](https://github.com/PriorLabs/tabpfn-client)
-- [TabPFN-4 technical preview](https://priorlabs.ai/technical-reports/tabpfn-4-preview)
-- [NYC TLC official taxi trip data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
+To regenerate confidence intervals from the existing prediction CSVs, only the last command is needed.
 
-**Note:** This project does not ship NYC data, paid-model outputs or API credentials. Real model evaluation must be run by whoever has access to the API.
+## Repository map
+
+```text
+app.py                Interactive findings, advisor and evidence
+.streamlit/config.toml Dashboard theme
+src/data.py           Download, filter and prepare data with DuckDB
+src/benchmark.py      Nested scaling experiments and segment metrics
+src/analyze.py        Paired bootstrap analysis (offline)
+src/optimizer.py      Fastest feasible measured configuration
+output/              Metrics, segment results, predictions and intervals
+RESULTS.md            Detailed analysis and limitations
+tests/                Offline smoke tests
+```
+
+## Limitations
+
+This is one dataset, one temporal holdout and one run per configuration. Only 49 test journeys are rare and one is unseen; subgroup findings should not be generalized without more evidence. Runtime includes hosted API overhead for TabPFN-4 versus local execution for LightGBM, not a hardware-matched speed comparison or single-trip latency. The advisor uses the same benchmark for selection and reporting, not an independently validated policy. No adaptive per-trip strategy or production deployment is claimed.
+
+## Resources
+
+[Prior Labs documentation](https://docs.priorlabs.ai/overview) · [TabPFN repository](https://github.com/PriorLabs/TabPFN) · [NYC TLC data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
+
+**Takeaway:** Ten million rows is a powerful option, not a universal default. Choose the context budget based on the workload, measured gains and operational constraints.
