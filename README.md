@@ -1,4 +1,4 @@
-# TaxiETA — When are 10 million rows worth it?
+# TaxiETA (Estimated Time of Arrival) — When are 10 million rows worth it?
 
 **Prior Labs Advent Challenge · Day 1**
 
