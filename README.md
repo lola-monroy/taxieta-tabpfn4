@@ -115,3 +115,32 @@ This is one dataset, one temporal holdout and one run per configuration. Only 49
 [Prior Labs documentation](https://docs.priorlabs.ai/overview) · [TabPFN repository](https://github.com/PriorLabs/TabPFN) · [NYC TLC data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
 
 **Takeaway:** Ten million rows is a powerful option, not a universal default. Choose the context budget based on the workload, measured gains and operational constraints.
+
+## Hardware and measurement protocol
+
+Experiments were launched from a local Windows 11 laptop.
+
+| Component | Specification |
+|---|---|
+| CPU | Intel Core Ultra 7 155H |
+| Physical cores | 16 |
+| Logical processors | 22 |
+| RAM | 31.5 GiB |
+| GPU | Intel Arc Graphics |
+| Python | 3.14.0 |
+| LightGBM | Local CPU execution, 4 threads |
+| TabPFN-4 | Prior Labs hosted API |
+| Remote hardware | Not known to the client |
+
+Wall-clock runtime was measured using time.perf_counter(),
+covering model initialization, fit and prediction on the
+same 1,000 held-out trips.
+
+Data downloading, preprocessing and metric calculation
+were excluded from the measured runtime.
+
+TabPFN-4 timings include client and API communication
+overhead. Each configuration was measured once.
+
+The timings represent observed benchmark execution times,
+not hardware-normalized comparisons or single-trip latency.
