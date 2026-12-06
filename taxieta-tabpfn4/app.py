@@ -25,10 +25,43 @@ c1.metric('Lowest MAE (min)', f"{best['mae_min']:.2f}")
 c2.metric('Largest tested training context', f"{int(metrics['train_rows'].max()):,}")
 c3.metric('Held-out trips scored', f"{int(best['n']):,}")
 
+st.subheader('Context Budget Advisor')
+st.caption('Choose the fastest measured configuration meeting both constraints. Runtime is for the original 1,000-trip benchmark, not single-trip latency. Recommendations are retrospective estimates, not guarantees.')
+from src.optimizer import recommend
+if not segments.empty:
+    a,b,c,d = st.columns(4)
+    model = a.selectbox('Model', ['tabpfn4','lightgbm'])
+    segment = b.selectbox('Journey segment', sorted(segments.segment.unique()))
+    seconds = c.number_input('Maximum runtime (seconds)', min_value=0.1, value=60.0)
+    mae = d.number_input('Maximum MAE (minutes)', min_value=0.01, value=3.5)
+    feasible, candidates = recommend(metrics, segments, model, segment, seconds, mae)
+    if feasible.empty:
+        st.warning('No tested configuration satisfies both limits. Adjust the constraints.')
+    else:
+        r = feasible.iloc[0]
+        st.success(f"Recommended: {int(r.train_rows):,} rows · MAE {r.mae_min:.3f} min · {r.elapsed_sec:.2f} s measured runtime")
+        if r.n < 100:
+            st.warning(f'Only {int(r.n)} test trips in this segment; estimates are uncertain.')
+    st.dataframe(candidates[['train_rows','n','mae_min','elapsed_sec']], hide_index=True)
+    st.plotly_chart(px.scatter(metrics, x='elapsed_sec', y='mae_min', color='model', size='train_rows', log_x=True, hover_data=['train_rows'], labels={'elapsed_sec':'Benchmark runtime (seconds)','mae_min':'MAE (minutes)'}), width='stretch')
+
+if (OUT / 'paired_analysis.csv').exists():
+    st.subheader('How certain are the gains?')
+    st.caption('Paired trip bootstrap, 10,000 resamples; pointwise 95% intervals. Positive values favor the comparison. Does not account for repeated training/API runs or correlated trips.')
+    ci = pd.read_csv(OUT / 'paired_analysis.csv')
+    ci['pair'] = ci.baseline + ' → ' + ci.comparison
+    pair = st.selectbox('Comparison', ci.pair.unique(), index=1)
+    view_ci = ci[(ci.pair == pair) & ci.ci_low.notna()].copy()
+    view_ci['plus'] = (view_ci.ci_high - view_ci.improvement_min).clip(lower=0)
+    view_ci['minus'] = (view_ci.improvement_min - view_ci.ci_low).clip(lower=0)
+    f = px.scatter(view_ci, x='improvement_min', y='segment', error_x='plus', error_x_minus='minus', hover_data=['n'], labels={'improvement_min':'MAE reduction (minutes)'})
+    f.add_vline(x=0, line_dash='dash')
+    st.plotly_chart(f, width='stretch')
+
 st.subheader('Does more context actually help?')
 fig = px.line(metrics, x='train_rows', y='mae_min', color='model', markers=True, log_x=True,
               labels={'train_rows':'Previous trips used','mae_min':'MAE (minutes)','model':'Model'})
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width='stretch')
 st.dataframe(metrics.style.format({'mae_min': '{:.2f}', 'p90_abs_error_min': '{:.2f}', 'within_5_min_pct': '{:.1f}', 'elapsed_sec': '{:.1f}'}), hide_index=True)
 
 if not segments.empty:
@@ -61,7 +94,7 @@ if not segments.empty:
     if not view.empty:
         view['run'] = view['model'] + ' · ' + view['train_rows'].map(lambda x:f'{x:,} rows')
         st.plotly_chart(px.bar(view, x='segment', y='mae_min', color='run', barmode='group',
-                               labels={'mae_min':'Mean absolute error (minutes)','segment':'Test group'}), use_container_width=True)
+                               labels={'mae_min':'Mean absolute error (minutes)','segment':'Test group'}), width='stretch')
         st.dataframe(view[['model', 'train_rows', 'segment','n','mae_min','p90_abs_error_min','within_5_min_pct']], hide_index=True)
 
 st.subheader('Inspect real predictions')
@@ -72,7 +105,7 @@ if choices:
     st.plotly_chart(px.scatter(p.sample(min(len(p),1500), random_state=42), x='duration_min', y='predicted_min',
                                 color='route_support', opacity=.5,
                                 labels={'duration_min':'Actual trip minutes','predicted_min':'Predicted minutes'}),
-                    use_container_width=True)
+                    width='stretch')
     st.dataframe(p.sort_values('abs_error_min', ascending=False).head(30), hide_index=True)
 
 st.caption('Source: NYC Taxi & Limousine Commission, 2025 Yellow Taxi Trip Records. Observational benchmark, not a deployment claim.')
