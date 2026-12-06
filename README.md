@@ -1,6 +1,6 @@
 # TaxiETA — When are 10 million rows worth it?
 
-**Prior Labs Advent Challenge · Track 3: Get the most out of it**
+**Prior Labs Advent Challenge · Day 1**
 
 TabPFN-4 can fit 10 million rows in one context. But does every prediction need that much history?
 
