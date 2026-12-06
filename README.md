@@ -6,6 +6,12 @@ TabPFN-4 can fit 10 million rows in one context. But does every prediction need 
 
 TaxiETA uses real NYC taxi trips to measure the accuracy–runtime trade-off from 100K to 10M rows, with a focus on rare journeys. The interactive **Context Budget Advisor** turns the measured results into a practical recommendation: choose the fastest tested configuration that meets your accuracy and runtime constraints.
 
+## 🎬 Video demo
+
+[![Watch the TaxiETA demo](assets/TaxiETA_cover.png)](https://youtu.be/ETONdloNzKE)
+
+Click the image to watch the video.
+
 ## What we found
 
 | 75% | 16.9% | 10 million |
